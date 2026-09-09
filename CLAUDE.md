@@ -72,3 +72,22 @@ python -c "from crewai_contact_center.api import serve; serve()"  # starts on :8
 - **KeyError on task names**: Config YAMLs not bundled in package. Fix: `pyproject.toml` needs `[tool.setuptools.package-data]`
 - **401 OpenAI errors**: Check `OPENAI_API_KEY` in Fly secrets: `flyctl secrets list -a crewai-contact-center`
 - **Auth 401**: If `CREWAI_API_KEY` is set in secrets, all endpoints except `/health` require `Authorization: Bearer <key>`
+
+## Deploy & Verify (Fly.io — app `crewai-contact-center`)
+
+```bash
+fly deploy --remote-only -a crewai-contact-center
+curl https://crewai-contact-center.fly.dev/health   # liveness (no auth)
+fly secrets list -a crewai-contact-center           # confirm OPENAI_API_KEY, CREWAI_API_KEY
+fly logs -a crewai-contact-center
+```
+
+- `fly.toml`: internal port **8000**, `/health` check, `auto_stop_machines = "suspend"`, `min_machines_running = 1`, `CREW_MAX_WORKERS=4`.
+- Pushing super-repo `main` auto-deploys this submodule when changed (`.github/workflows/deploy.yml`).
+- **`CREWAI_API_KEY` must stay in sync with `telephony-service`** — the backend sends `Authorization: Bearer <CREWAI_API_KEY>` (never `JWT_TOKEN`). Rotating it here without updating backend secrets breaks all crew kickoffs.
+
+## Workspace Relationships
+
+- **Caller**: `telephony-service` `crewai-connector.ts` (`CREWAI_API_URL`, gated by `FEATURE_EXTERNAL_AGENCY`); flow is `/inputs` → `/kickoff` → poll `/status/{id}`.
+- **Siblings**: `chappy-lang-api` (LangGraph, :8002) handles live-call actions; this crew handles heavier async analysis (lead scoring, QA, routing/campaign optimization, sentiment tracking). `swarms-api` (:8001) covers agent assist. The backend orchestrates all three; they never call each other.
+- This repo is a **git submodule** of `luhx/` — commits land here. Local dev under PM2: process `crewai-contact-center` → `uv run uvicorn crewai_contact_center.api:app --port 8000`.
